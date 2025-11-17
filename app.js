@@ -8,12 +8,13 @@ var cors = require('cors');
 var indexRouter = require('./routes/index');
 var usersRouter = require('./routes/users');
 var authRouter = require('./routes/auth');
+var adminAuthRouter = require('./routes/adminAuth');
 var registrationRouter = require('./routes/registration');
 var adminRouter = require('./routes/admin');
-var adminAuthRouter = require('./routes/adminAuth');
 var app = express();
 
-app.use(cors());
+const CLIENT_ORIGIN = process.env.CLIENT_ORIGIN || undefined;
+app.use(cors({ origin: CLIENT_ORIGIN ? [CLIENT_ORIGIN] : true, credentials: true }));
 
 // view engine setup
 app.set('views', path.join(__dirname, 'views'));

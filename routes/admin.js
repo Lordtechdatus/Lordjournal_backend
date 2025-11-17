@@ -15,27 +15,21 @@ const requireAdmin = async (req, res, next) => {
     }
 
     const token = authHeader.substring(7); // Remove 'Bearer ' prefix
+   // console.log('Token:', token);  // Debugging token extraction
     
-    // For now, we'll use a simple token format: admin_{id}_{timestamp}_{role}
-    // In production, you should implement proper JWT validation
     if (!token.startsWith('admin_')) {
       return res.status(401).json({ error: 'Invalid admin token' });
     }
 
-    // Extract admin email from token (temporary solution)
-    // In production, decode JWT and get admin info
     const tokenParts = token.split('_');
     if (tokenParts.length < 4) {
       return res.status(401).json({ error: 'Invalid token format' });
     }
 
-    // Get admin email from the request body or query (temporary workaround)
-    // In production, this should come from JWT payload
     let adminEmail = req.body.email || req.query.email;
+   // console.log('Admin email:', adminEmail);  // Debugging email extraction
     
-    // If no email in request, try to get it from the token (temporary)
     if (!adminEmail) {
-      // This is a temporary workaround - in production use proper JWT
       adminEmail = 'admin@lordjournal.com'; // Default for testing
     }
 
@@ -43,7 +37,6 @@ const requireAdmin = async (req, res, next) => {
       return res.status(401).json({ error: 'Admin email required' });
     }
 
-    // Check if admin exists and is active
     const connection = await pool.getConnection();
     try {
       const [admins] = await connection.execute(
@@ -51,6 +44,8 @@ const requireAdmin = async (req, res, next) => {
         [adminEmail]
       );
       
+    //  console.log('Admins found:', admins);  // Debugging admin lookup
+
       if (admins.length > 0) {
         req.admin = admins[0]; // Add admin info to request
         next();
@@ -61,11 +56,11 @@ const requireAdmin = async (req, res, next) => {
       connection.release();
     }
   } catch (error) {
+   // console.error('Admin authentication error:', error);  // Debugging error
     res.status(500).json({ error: 'Internal server error' });
   }
 };
 
-// Get all submissions with pagination, filtering, and sorting
 router.get('/submissions', requireAdmin, async (req, res) => {
   const connection = await pool.getConnection();
   
@@ -82,7 +77,13 @@ router.get('/submissions', requireAdmin, async (req, res) => {
       sortOrder = 'DESC'
     } = req.query;
 
-    const offset = (page - 1) * limit;
+   // console.log('Request Params:', req.query);  // Debugging incoming request parameters
+
+    const numericPage = parseInt(page, 10) > 0 ? parseInt(page, 10) : 1;
+    const numericLimit = parseInt(limit, 10) > 0 ? parseInt(limit, 10) : 10;
+    const offset = (numericPage - 1) * numericLimit;
+
+   // console.log('Pagination:', { numericPage, numericLimit, offset });  // Debugging pagination logic
     
     // Build WHERE clause for filtering
     let whereClause = 'WHERE 1=1';
@@ -112,13 +113,26 @@ router.get('/submissions', requireAdmin, async (req, res) => {
       whereClause += ' AND (u.given_names LIKE ? OR u.family_name LIKE ? OR us.paper_title LIKE ?)';
       params.push(`%${search}%`, `%${search}%`, `%${search}%`);
     }
-    
+
+   // console.log('Where Clause:', whereClause);  // Debugging WHERE clause
+
     // Validate sort parameters
     const allowedSortFields = ['submission_date', 'paper_title', 'journal_name', 'status', 'given_names'];
     const allowedSortOrders = ['ASC', 'DESC'];
-    
-    if (!allowedSortFields.includes(sortBy)) sortBy = 'submission_date';
-    if (!allowedSortOrders.includes(sortOrder.toUpperCase())) sortOrder = 'DESC';
+
+    const safeSortBy = allowedSortFields.includes(sortBy) ? sortBy : 'submission_date';
+    const safeSortOrder = allowedSortOrders.includes(String(sortOrder).toUpperCase()) ? String(sortOrder).toUpperCase() : 'DESC';
+
+   // console.log('Sorting:', { safeSortBy, safeSortOrder });  // Debugging sort logic
+
+    const sortColumnMap = {
+      submission_date: 'us.submission_date',
+      paper_title: 'us.paper_title',
+      journal_name: 'us.journal_name',
+      status: 'us.status',
+      given_names: 'u.given_names'
+    };
+    const sortColumn = sortColumnMap[safeSortBy] || 'us.submission_date';
     
     // Get total count for pagination
     const [countResult] = await connection.execute(
@@ -128,10 +142,11 @@ router.get('/submissions', requireAdmin, async (req, res) => {
     );
     
     const total = countResult[0].total;
+   // console.log('Total Count:', total);  // Debugging total count for pagination
     
     // Get submissions with user information
-    const [submissions] = await connection.execute(
-      `SELECT 
+    const query = `
+      SELECT 
         us.id,
         us.journal_name,
         us.journal_icon,
@@ -144,14 +159,19 @@ router.get('/submissions', requireAdmin, async (req, res) => {
         u.given_names,
         u.family_name,
         u.email
-       FROM user_submissions us
-       JOIN users u ON us.user_id = u.id
-       ${whereClause}
-       ORDER BY us.${sortBy} ${sortOrder}
-       LIMIT ? OFFSET ?`,
-      [...params, parseInt(limit), offset]
-    );
+      FROM user_submissions us
+      JOIN users u ON us.user_id = u.id
+      ${whereClause}
+      ORDER BY ${sortColumn} ${safeSortOrder}
+      LIMIT ${numericLimit} OFFSET ${offset}
+    `;
     
+   // console.log('Executing query with hardcoded LIMIT and OFFSET:', query);  // Log the query
+
+    const [submissions] = await connection.execute(query);
+
+   // console.log('Submissions:', submissions);  // Debugging the fetched submissions
+
     // Get unique journals and statuses for filter dropdowns
     const [journals] = await connection.execute(
       'SELECT DISTINCT journal_name FROM user_submissions ORDER BY journal_name'
@@ -160,16 +180,16 @@ router.get('/submissions', requireAdmin, async (req, res) => {
     const [statuses] = await connection.execute(
       'SELECT DISTINCT status FROM user_submissions ORDER BY status'
     );
-    
+
     res.json({
       success: true,
       data: {
         submissions,
         pagination: {
-          currentPage: parseInt(page),
-          totalPages: Math.ceil(total / limit),
+          currentPage: numericPage,
+          totalPages: Math.ceil(total / numericLimit),
           totalItems: total,
-          itemsPerPage: parseInt(limit)
+          itemsPerPage: numericLimit
         },
         filters: {
           journals: journals.map(j => j.journal_name),
@@ -179,9 +199,11 @@ router.get('/submissions', requireAdmin, async (req, res) => {
     });
     
   } catch (error) {
+   // console.error('Error in GET /submissions:', error);  // Debugging error
     res.status(500).json({
       success: false,
-      message: 'Internal server error while fetching submissions'
+      message: 'Internal server error while fetching submissions',
+      error: error.message
     });
   } finally {
     connection.release();
@@ -264,7 +286,7 @@ router.put('/submissions/:id/status', requireAdmin, async (req, res) => {
     });
     
   } catch (error) {
-    console.error('Error updating submission status:', error);
+   //  console.error('Error updating submission status:', error);  // Debugging error
     res.status(500).json({
       success: false,
       message: 'Internal server error while updating status'
@@ -303,8 +325,7 @@ router.get('/submissions/:id/download', requireAdmin, async (req, res) => {
       });
     }
     
-    // For now, we'll assume files are stored in a uploads directory
-    // You may need to adjust this path based on your file storage setup
+    // For now, we'll assume files are stored in an uploads directory
     const filePath = path.join(__dirname, '../uploads', submission.file_path);
     
     try {
@@ -328,6 +349,7 @@ router.get('/submissions/:id/download', requireAdmin, async (req, res) => {
     fileStream.pipe(res);
     
   } catch (error) {
+   // console.error('Error downloading file:', error);  // Debugging error
     res.status(500).json({
       success: false,
       message: 'Internal server error while downloading file'
@@ -390,6 +412,7 @@ router.get('/dashboard/stats', requireAdmin, async (req, res) => {
     });
     
   } catch (error) {
+   // console.error('Error in GET /dashboard/stats:', error);  // Debugging error
     res.status(500).json({
       success: false,
       message: 'Internal server error while fetching dashboard statistics'
@@ -398,9 +421,5 @@ router.get('/dashboard/stats', requireAdmin, async (req, res) => {
     connection.release();
   }
 });
-
-
-
-
 
 module.exports = router;

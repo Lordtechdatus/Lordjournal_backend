@@ -1,10 +1,14 @@
 const UserService = require('./userService');
 
+const COOKIE_NAME = 'token';
+
 // Middleware to verify JWT token
 const authenticateToken = async (req, res, next) => {
   try {
     const authHeader = req.headers['authorization'];
-    const token = authHeader && authHeader.split(' ')[1]; // Bearer TOKEN
+    const bearerToken = authHeader && authHeader.split(' ')[1]; // Bearer TOKEN
+    const cookieToken = req.cookies && req.cookies[COOKIE_NAME];
+    const token = bearerToken || cookieToken;
 
     if (!token) {
       return res.status(401).json({ error: 'Access token required' });
@@ -29,7 +33,9 @@ const authenticateToken = async (req, res, next) => {
 const optionalAuth = async (req, res, next) => {
   try {
     const authHeader = req.headers['authorization'];
-    const token = authHeader && authHeader.split(' ')[1];
+    const bearerToken = authHeader && authHeader.split(' ')[1];
+    const cookieToken = req.cookies && req.cookies[COOKIE_NAME];
+    const token = bearerToken || cookieToken;
 
     if (token) {
       const decoded = UserService.verifyToken(token);

@@ -11,13 +11,11 @@ const initializeWebSocket = (server) => {
   });
 
   io.on('connection', (socket) => {
-    console.log('Client connected:', socket.id);
-
+    
     // Join user to their personal room based on email
     socket.on('join-user-room', (userEmail) => {
       if (userEmail) {
-        socket.join(`user-${userEmail}`);
-        console.log(`User ${userEmail} joined their room`);
+        socket.join(`user-${userEmail}`); 
       }
     });
 
@@ -25,12 +23,10 @@ const initializeWebSocket = (server) => {
     socket.on('join-admin-room', (adminEmail) => {
       if (adminEmail) {
         socket.join('admin-room');
-        console.log(`Admin ${adminEmail} joined admin room`);
       }
     });
 
     socket.on('disconnect', () => {
-      console.log('Client disconnected:', socket.id);
     });
   });
 
@@ -54,7 +50,6 @@ const emitStatusUpdate = (userEmail, submissionData) => {
       journalName: submissionData.journalName,
       updatedAt: submissionData.updatedAt
     });
-    console.log(`Status update emitted to user: ${userEmail}`);
   }
 };
 
@@ -69,7 +64,6 @@ const emitStatusUpdateToAdmins = (submissionData) => {
       authorEmail: submissionData.authorEmail,
       updatedAt: submissionData.updatedAt
     });
-    console.log('Status update emitted to all admins');
   }
 };
 

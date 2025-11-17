@@ -2,6 +2,22 @@ const express = require('express');
 const { body, validationResult } = require('express-validator');
 const UserService = require('./userService');
 const { authenticateToken } = require('./authMiddleware');
+const { OAuth2Client } = require('google-auth-library');
+
+const GOOGLE_CLIENT_ID = process.env.GOOGLE_CLIENT_ID || '';
+const googleClient = new OAuth2Client(GOOGLE_CLIENT_ID);
+
+const isProduction = process.env.NODE_ENV === 'production';
+const COOKIE_NAME = 'token';
+const COOKIE_DOMAIN = process.env.COOKIE_DOMAIN || undefined;
+const cookieOptions = {
+  httpOnly: true,
+  sameSite: 'lax',
+  secure: isProduction,
+  domain: COOKIE_DOMAIN,
+  path: '/',
+  maxAge: 7 * 24 * 60 * 60 * 1000
+};
 
 const router = express.Router();
 
@@ -54,6 +70,7 @@ router.post('/register', validateRegistration, async (req, res) => {
     
     // Generate token
     const token = UserService.generateToken(user);
+    res.cookie(COOKIE_NAME, token, cookieOptions);
 
     res.status(201).json({
       ok: true,
@@ -98,6 +115,7 @@ router.post('/login', validateLogin, async (req, res) => {
 
     // Generate token
     const token = UserService.generateToken(user);
+    res.cookie(COOKIE_NAME, token, cookieOptions);
 
     res.json({
       ok: true,
@@ -112,6 +130,64 @@ router.post('/login', validateLogin, async (req, res) => {
 
   } catch (error) {
     res.status(500).json({ error: 'Server error during login' });
+  }
+});
+
+// Google Sign-In with ID token
+router.post('/google', async (req, res) => {
+  try {
+    const { idToken } = req.body;
+    if (!idToken) {
+      return res.status(400).json({ error: 'idToken is required' });
+    }
+
+    if (!GOOGLE_CLIENT_ID) {
+      return res.status(500).json({ error: 'Google client not configured' });
+    }
+
+    const ticket = await googleClient.verifyIdToken({
+      idToken,
+      audience: GOOGLE_CLIENT_ID
+    });
+    const payload = ticket.getPayload();
+    const email = payload && payload.email ? payload.email.toLowerCase() : null;
+    const emailVerified = payload && payload.email_verified;
+
+    if (!email || !emailVerified) {
+      return res.status(401).json({ error: 'Email not verified with Google' });
+    }
+
+    // Find or create user without password
+    let user = await UserService.findUserByEmail(email);
+    if (!user) {
+      // Create a new user record without a password
+      // Reuse createUser path with a random password, or implement upsert
+      // We'll insert minimal user directly if not found
+      user = await new Promise((resolve, reject) => {
+        const { pool } = require('./pool');
+        pool.query(
+          'INSERT INTO users (email, email_verified) VALUES (?, ?)',
+          [email, true],
+          (error, results) => {
+            if (error) return reject(error);
+            resolve({ id: results.insertId, email, created_at: new Date() });
+          }
+        );
+      });
+    }
+
+    await UserService.updateLastLogin(user.id);
+    const token = UserService.generateToken({ id: user.id, email: email });
+    res.cookie(COOKIE_NAME, token, cookieOptions);
+
+    return res.json({
+      ok: true,
+      message: 'Google sign-in successful',
+      user: { id: user.id, email },
+      token
+    });
+  } catch (error) {
+    return res.status(401).json({ error: 'Invalid Google token' });
   }
 });
 
@@ -151,8 +227,7 @@ router.post('/refresh', authenticateToken, async (req, res) => {
 // Logout (client-side token removal, server-side could implement token blacklisting)
 router.post('/logout', authenticateToken, async (req, res) => {
   try {
-    // In a more advanced setup, you might want to blacklist the token
-    // For now, we'll just send a success response
+    res.clearCookie(COOKIE_NAME, { ...cookieOptions, maxAge: 0 });
     res.json({
       ok: true,
       message: 'Logged out successfully'
