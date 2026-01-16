@@ -286,7 +286,7 @@ router.put('/submissions/:id/status', requireAdmin, async (req, res) => {
     });
     
   } catch (error) {
-   //  console.error('Error updating submission status:', error);  // Debugging error
+   //    console.error('Error updating submission status:', error);  // Debugging error
     res.status(500).json({
       success: false,
       message: 'Internal server error while updating status'
